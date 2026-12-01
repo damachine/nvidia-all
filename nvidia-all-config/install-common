@@ -57,6 +57,9 @@ _install_utils() {
   install -D -m755 "libnvidia-glcore.so.${pkgver}" "${pkgdir}/usr/lib/libnvidia-glcore.so.${pkgver}"
   install -D -m755 "libnvidia-eglcore.so.${pkgver}" "${pkgdir}/usr/lib/libnvidia-eglcore.so.${pkgver}"
   install -D -m755 "libnvidia-glsi.so.${pkgver}" "${pkgdir}/usr/lib/libnvidia-glsi.so.${pkgver}"
+  if [[ -e "libnvidia-rmapi-tegra.so.${pkgver}" ]]; then
+    install -D -m755 "libnvidia-rmapi-tegra.so.${pkgver}" "${pkgdir}/usr/lib/libnvidia-rmapi-tegra.so.${pkgver}"
+  fi
 
   # misc
   if [[ -e libnvidia-ifr.so.${pkgver} ]]; then
@@ -141,6 +144,9 @@ _install_utils() {
 
   # CUDA
   install -D -m755 "libcuda.so.${pkgver}" "${pkgdir}/usr/lib/libcuda.so.${pkgver}"
+  if [[ -e "libnvcuextend.so.${pkgver}" ]]; then
+    install -D -m755 "libnvcuextend.so.${pkgver}" "${pkgdir}/usr/lib/libnvcuextend.so.${pkgver}"
+  fi
   install -D -m755 "libnvcuvid.so.${pkgver}" "${pkgdir}/usr/lib/libnvcuvid.so.${pkgver}"
   if [[ -e "libcudadebugger.so.${pkgver}" ]]; then
     install -D -m755 "libcudadebugger.so.${pkgver}" "${pkgdir}/usr/lib/libcudadebugger.so.${pkgver}"
@@ -150,7 +156,7 @@ _install_utils() {
   fi
 
   # pkcs11
-  if (( ${pkgver%%.*} >= 535 )); then
+  if (( ${pkgver%%.*} >= 535 )) && [[ "${_nvidia_arch}" = "x86_64" ]]; then
     install -D -m755 "libnvidia-pkcs11-openssl3.so.${pkgver}" "${pkgdir}/usr/lib/libnvidia-pkcs11-openssl3.so.${pkgver}"
     install -D -m755 "libnvidia-pkcs11.so.${pkgver}" "${pkgdir}/usr/lib/libnvidia-pkcs11.so.${pkgver}"
   fi
@@ -176,13 +182,23 @@ _install_utils() {
     install -D -m755 "libnvidia-present.so.${pkgver}" "${pkgdir}/usr/lib/libnvidia-present.so.${pkgver}"
   fi
 
-  # Fat (multiarchitecture) binary loader
+  # Legacy CUDA fatbinary loader or native NGX library
   if [[ $pkgver = 396* ]] || [[ $pkgver = 41* ]] || [[ $pkgver = 43* ]] || [[ $pkgver = 44* ]]; then
     install -D -m755 "libnvidia-fatbinaryloader.so.${pkgver}" "${pkgdir}/usr/lib/libnvidia-fatbinaryloader.so.${pkgver}"
-  else
+  elif [[ -f "libnvidia-ngx.so.${pkgver}" ]]; then
     install -D -m755 "libnvidia-ngx.so.${pkgver}" "${pkgdir}/usr/lib/libnvidia-ngx.so.${pkgver}"
+  fi
 
-    # wine nvngx lib
+  # Bundled native NGX models
+  local _ngx_builtin
+  for _ngx_builtin in libnvidia-ngx-builtin-*.so.*; do
+    if [[ -f "${_ngx_builtin}" ]]; then
+      install -D -m755 "${_ngx_builtin}" -t "${pkgdir}/usr/lib"
+    fi
+  done
+
+  # NVIDIA ships the Wine NGX files with the x86_64 installer.
+  if [[ "${_nvidia_arch}" = "x86_64" ]]; then
     if (( ${pkgver%%.*} >= 470 )); then
       install -D -m755 "nvngx.dll" "${pkgdir}/usr/lib/nvidia/wine/nvngx.dll"
       install -D -m755 "_nvngx.dll" "${pkgdir}/usr/lib/nvidia/wine/_nvngx.dll"
@@ -191,8 +207,6 @@ _install_utils() {
       install -D -m755 "nvngx_dlssg.dll" "${pkgdir}/usr/lib/nvidia/wine/nvngx_dlssg.dll"
     fi
     if (( ${pkgver%%.*} >= 620 )); then
-      # Bundled NGX models
-      install -D -m755 libnvidia-ngx-builtin-*.so.* -t "${pkgdir}/usr/lib"
       install -D -m755 ngx-builtins/nvngx_dlssd.dll "${pkgdir}/usr/lib/nvidia/wine/nvngx_dlssd.dll"
       install -D -m755 nvngx_update.exe "${pkgdir}/usr/lib/nvidia/wine/nvngx_update.exe"
       # _nvngx.dll also looks for the bundled model in ngx-builtins.
@@ -200,7 +214,7 @@ _install_utils() {
       ln -s ../nvngx_dlssd.dll "${pkgdir}/usr/lib/nvidia/wine/ngx-builtins/nvngx_dlssd.dll"
     fi
   fi
-  if (( ${pkgver%%.*} >= 455 )); then
+  if [[ -f nvidia-ngx-updater ]]; then
     install -D -m755 nvidia-ngx-updater "${pkgdir}/usr/bin/nvidia-ngx-updater"
   fi
 
@@ -313,14 +327,16 @@ _install_utils() {
   fi
 
   # Firmware files for supported NVIDIA GPUs
-  if (( ${pkgver%%.*} >= 465 )); then
-    _firmware_files=($(compgen -G 'firmware/*.bin' | sort -V))
-    if ((${#_firmware_files[@]} == 0)); then
-      error "No firmware files found for NVIDIA driver ${pkgver}."
-      return 1
-    fi
+  local _firmware
+  local -a _firmware_files=()
+  for _firmware in firmware/*.bin; do
+    [[ -f "${_firmware}" ]] && _firmware_files+=("${_firmware}")
+  done
+  if (( ${#_firmware_files[@]} > 0 )); then
     install -Dm644 "${_firmware_files[@]}" -t "${pkgdir}/usr/lib/firmware/nvidia/${pkgver}"
-    unset _firmware_files
+  elif (( ${pkgver%%.*} >= 465 )) && [[ "${_nvidia_arch}" = "x86_64" || "${_open_source_modules:-}" = "true" ]]; then
+    error "No firmware files found for NVIDIA driver ${pkgver}."
+    return 1
   fi
 
   # Distro-specific files must be installed in /usr/share/X11/xorg.conf.d
@@ -645,8 +661,18 @@ _install_lib32_opencl() {
   ln -s nvidia-utils/ "${pkgdir}/usr/share/licenses/lib32-opencl-nvidia"
 }
 
+_settings_gtk_version() {
+  if [[ ! -f "$1/libnvidia-gtk3.so.${pkgver}" && -f "$1/libnvidia-gtk2.so.${pkgver}" ]]; then
+    printf '2\n'
+  else
+    printf '3\n'
+  fi
+}
+
 # nvidia-settings binary package
 _install_settings() {
+  local _gtk_version
+  _gtk_version="$(_settings_gtk_version .)"
   install -D -m755 nvidia-settings -t "${pkgdir}/usr/bin"
   install -D -m644 nvidia-settings.1.gz -t "${pkgdir}/usr/share/man/man1"
   install -D -m644 nvidia-settings.png -t "${pkgdir}/usr/share/pixmaps"
@@ -655,7 +681,7 @@ _install_settings() {
       -e 's/__NVIDIA_SETTINGS_DESKTOP_CATEGORIES__/Settings;HardwareSettings;/' \
       -i "${pkgdir}/usr/share/applications/nvidia-settings.desktop"
 
-  install -D -m755 "libnvidia-gtk3.so.${pkgver}" -t "${pkgdir}/usr/lib"
+  install -D -m755 "libnvidia-gtk${_gtk_version}.so.${pkgver}" -t "${pkgdir}/usr/lib"
 
   if [[ -e libnvidia-wayland-client.so.${pkgver} ]]; then
     install -Dm755 "libnvidia-wayland-client.so.${pkgver}" "${pkgdir}/usr/lib/libnvidia-wayland-client.so.${pkgver}"
@@ -730,8 +756,8 @@ _flatpak_extension() {
   _create_links
 
   # Flatpak discovers unmanaged extensions here; keep their payload in /usr.
-  install -d "${pkgdir}/var/lib/flatpak/extension/${_id}/x86_64"
-  ln -s "${_flatpak_dir}/${_id}" "${pkgdir}/var/lib/flatpak/extension/${_id}/x86_64/1.4"
+  install -d "${pkgdir}/var/lib/flatpak/extension/${_id}/${_nvidia_arch}"
+  ln -s "${_flatpak_dir}/${_id}" "${pkgdir}/var/lib/flatpak/extension/${_id}/${_nvidia_arch}/1.4"
   install -d "${pkgdir}/usr/share/licenses"
   ln -s nvidia-utils "${pkgdir}/usr/share/licenses/${pkgname[0]}"
 }

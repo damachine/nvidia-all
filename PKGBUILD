@@ -104,7 +104,7 @@ fi
 pkgname=("${_pkgname_array[@]}")
 pkgver="${_driver_version}"
 pkgrel="${_pkgrel}"
-arch=('x86_64')
+arch=('aarch64' 'x86_64')
 url="http://www.nvidia.com/"
 license=('custom:NVIDIA')
 makedepends=('patchelf' 'pciutils')
@@ -117,7 +117,7 @@ optdepends=('clang: Required when kernel was built with Clang'
 options=('!strip' '!debug')
 
 # Installer name
-_pkg="NVIDIA-Linux-x86_64-${pkgver}"
+_pkg="NVIDIA-Linux-${_nvidia_arch}-${pkgver}"
 
 source=("${_source_name}")
 md5sums=('SKIP')
@@ -323,7 +323,7 @@ fi
 
 nvidia-settings-tkg() {
   pkgdesc='Tool for configuring the NVIDIA graphics driver'
-  depends=('nvidia-utils-tkg' 'jansson' 'gtk3' 'libxv' 'libvdpau')
+  depends=('nvidia-utils-tkg' 'jansson' 'libxv' 'libvdpau')
   if [[ "${_libxnvctrl:-external}" = "true" ]]; then
     depends+=("${_branchname}-libxnvctrl-tkg")
   elif [[ "${_libxnvctrl:-external}" = "external" ]]; then
@@ -334,6 +334,12 @@ nvidia-settings-tkg() {
   options=('staticlibs')
 
   cd "${_pkg}"
+
+  if [[ "$(_settings_gtk_version .)" = "2" ]]; then
+    optdepends+=('gtk2: nvidia-settings GUI')
+  else
+    depends+=('gtk3')
+  fi
 
   _install_settings
 }

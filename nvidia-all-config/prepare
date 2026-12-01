@@ -1,5 +1,7 @@
 # Shared prepare functions sourced by both install.sh and PKGBUILD.
 
+_nvidia_arch="${_nvidia_arch:-${CARCH:-x86_64}}"
+
 # Package revision for Arch pkgrel, DEB revision and RPM epoch/release.
 _pkgrel=304
 
@@ -103,10 +105,21 @@ _define_nvidia_versions() {
 
   msg2 "Please make sure you have the corresponding kernel headers installed for each kernel on your system!\n"
   msg2 "Fetching latest NVIDIA driver versions..."
-  _drv_fetch=$(curl -fsSL --max-time 15 https://download.nvidia.com/XFree86/Linux-x86_64/ 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?/' | tr -d '/' | sort -Vu)
+  _drv_fetch=$(curl -fsSL --max-time 15 "https://download.nvidia.com/XFree86/Linux-${_nvidia_arch}/" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?/' | tr -d '/' | sort -Vu)
 
   if [[ -z "${_drv_fetch}" ]]; then
     _die "Could not fetch NVIDIA driver listing (network error or timeout)."
+  fi
+
+  if [[ "${_nvidia_arch}" = "aarch64" ]]; then
+    local _entry
+    local -a _legacy_drivers=()
+    for _entry in "${_eol_nvidia[@]}"; do
+      if grep -Fxq "$(_ver_from_entry "${_entry}")" <<< "${_drv_fetch}"; then
+        _legacy_drivers+=("${_entry}")
+      fi
+    done
+    _eol_nvidia=("${_legacy_drivers[@]}")
   fi
 
   _drv_open_fetch=$(curl -fsSL --max-time 15 https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/ 2>/dev/null | grep -oE 'NVIDIA-kernel-module-source-[0-9]+\.[0-9]+(\.[0-9]+)?\.tar\.xz' | sed -E 's/NVIDIA-kernel-module-source-//;s/\.tar\.xz//' | sort -Vu)
@@ -292,7 +305,12 @@ _prompt_nvidia_options() {
   fi
 
   # _nvidia_patch_enc_fbc
-  if [[ -z "${_nvidia_patch_enc_fbc:-}" ]]; then
+  if [[ "${_nvidia_arch}" != "x86_64" ]]; then
+    if [[ "${_nvidia_patch_enc_fbc:-}" = "true" ]]; then
+      warning "The NVENC/NVFBC binary patches are only available for x86_64."
+    fi
+    _nvidia_patch_enc_fbc="false"
+  elif [[ -z "${_nvidia_patch_enc_fbc:-}" ]]; then
     local _enc_fbc_text=("Yes" "No")
     local _enc_fbc_vals=("true" "false")
     msg2 "Apply nvidia-patch?"
@@ -352,6 +370,33 @@ _detect_distro() {
   _die "Unknown distribution '${_NV_DISTRO_ID}'. Supported distributions are Arch, Debian, Ubuntu, Fedora and SUSE."
 }
 
+_nv_package_target() {
+  _NV_PKG_TARGET="${_NV_DISTRO_FAMILY}"
+  if [[ "${_distro:-}" =~ ^(Debian|Ubuntu)$ ]]; then
+    _NV_PKG_TARGET="debian"
+  elif [[ "${_distro:-}" =~ ^(Fedora|Suse)$ ]]; then
+    _NV_PKG_TARGET="${_distro,,}"
+  elif [[ -n "${_distro:-}" ]]; then
+    warning "_distro='${_distro}' is invalid. Using ${_NV_PKG_TARGET}."
+  fi
+
+  if [[ "${_NV_PKG_TARGET}" = "debian" && "${PKG_FORMAT:-deb}" = "deb" ]]; then
+    _deb_arch="$(dpkg --print-architecture)"
+    if [[ "${_deb_arch}" = "arm64" ]]; then
+      _nvidia_arch="aarch64"
+    elif [[ "${_deb_arch}" != "amd64" ]]; then
+      _die "Unsupported DEB architecture: ${_deb_arch}."
+    fi
+  elif [[ "${_NV_PKG_TARGET}" = "fedora" && "${PKG_FORMAT:-rpm}" = "rpm" ]]; then
+    _nvidia_arch="$(uname -m)"
+    if [[ "${_nvidia_arch}" != "x86_64" && "${_nvidia_arch}" != "aarch64" ]]; then
+      _die "Unsupported Fedora architecture: ${_nvidia_arch}."
+    fi
+  elif [[ "${_NV_PKG_TARGET}" = "suse" && "$(uname -m)" = "aarch64" ]]; then
+    _die "SUSE on aarch64 is not supported."
+  fi
+}
+
 # Older driver series
 _select_older_driver() {
   plain "Which legacy driver version do you want?"
@@ -400,7 +445,10 @@ _set_driver_version() {
     fi
     _DRIVERS+=( "${_series} series: ${_ver}|regular" )
   done
-  _DRIVERS+=( "Older series (EOL and legacy drivers)|older" "Custom version (396.xx or higher)|custom" )
+  if (( ${#_eol_nvidia[@]} > 0 )); then
+    _DRIVERS+=( "Older series (EOL and legacy drivers)|older" )
+  fi
+  _DRIVERS+=( "Custom version (396.xx or higher)|custom" )
 
   # Resolve 'latest' alias
   if [[ "${_driver_version}" = "latest" ]]; then
@@ -522,18 +570,23 @@ _detect_open_modules() {
 # Resolve NVIDIA .run URL
 _runfile_source() {
   local _ver="$1" _branch="$2"
+  local _mirror="us.download.nvidia.com"
 
   if [[ "${_branch}" = "vulkandev" ]]; then
     if (( ${_ver%%.*} >= 525 )); then
-      #echo "https://developer.nvidia.com/downloads/vulkan-beta-${_ver//.}-linux"
-      echo "https://developer.nvidia.com/downloads/assets/gameworks/downloads/secure/Vulkan_Beta_Drivers/NVIDIA-Linux-x86_64-${_ver}.run"
+      echo "https://developer.nvidia.com/downloads/assets/gameworks/downloads/secure/Vulkan_Beta_Drivers/NVIDIA-Linux-${_nvidia_arch}-${_ver}.run"
+    elif [[ "${_nvidia_arch}" != "x86_64" ]]; then
+      return 1
     elif [[ "${_ver}" = 396* ]]; then
       echo "https://developer.nvidia.com/linux-${_ver//.}"
     else
       echo "https://developer.nvidia.com/vulkan-beta-${_ver//.}-linux"
     fi
   else
-    echo "https://us.download.nvidia.com/XFree86/Linux-x86_64/${_ver}/NVIDIA-Linux-x86_64-${_ver}.run"
+    if [[ "${_nvidia_arch}" = "aarch64" ]]; then
+      _mirror="download.nvidia.com"
+    fi
+    echo "https://${_mirror}/XFree86/Linux-${_nvidia_arch}/${_ver}/NVIDIA-Linux-${_nvidia_arch}-${_ver}.run"
   fi
 }
 
@@ -648,11 +701,13 @@ _check_only_update() {
 
 # Source name and URL
 _set_source_name() {
-  local _ver="${_driver_version}"
+  local _ver="${_driver_version}" _runfile_url
+  _runfile_url="$(_runfile_source "${_ver}" "${_driver_branch}")" ||
+    _die "No ${_driver_branch} installer for driver ${_ver} on ${_nvidia_arch}."
   if [[ "${_driver_branch}" = "vulkandev" ]]; then
-    _source_name="NVIDIA-Linux-x86_64-${_ver}.run::$(_runfile_source "${_ver}" "${_driver_branch}")"
+    _source_name="NVIDIA-Linux-${_nvidia_arch}-${_ver}.run::${_runfile_url}"
   else
-    _source_name="$(_runfile_source "${_ver}" "${_driver_branch}")"
+    _source_name="${_runfile_url}"
   fi
   echo "_source_name='${_source_name}'" >> "${_FROGMINER_TARGET:-${_where}/BIG_UGLY_FROGMINER}"
 
@@ -685,7 +740,7 @@ _nv_download() {
     _filename="${_source_name%%::*}"
     _url="${_source_name##*::}"
   else
-    _filename="NVIDIA-Linux-x86_64-${pkgver}.run"
+    _filename="${_pkg}.run"
     _url="${_source_name}"
   fi
   msg2 "Downloading ${_filename}..."
@@ -741,10 +796,19 @@ _nv_initscript() {
 
   _nv_normalize_bool _abort_on_patch_error
 
-  if [[ "${_NV_INSTALL_MODE:-}" == "package" && "${_libxnvctrl:-}" != "external" ]]; then
-    msg2 "DEB/RPM builds use the system libXNVCtrl library; setting _libxnvctrl=external."
-    _libxnvctrl="external"
-    echo "_libxnvctrl='external'" >> "${_FROGMINER_TARGET:-${_where}/BIG_UGLY_FROGMINER}"
+  if [[ "${_NV_INSTALL_MODE:-}" == "package" ]]; then
+    _nv_package_target
+    if [[ "${_libxnvctrl:-}" != "external" ]]; then
+      msg2 "DEB/RPM builds use the system libXNVCtrl library; setting _libxnvctrl=external."
+      _libxnvctrl="external"
+      echo "_libxnvctrl='external'" >> "${_FROGMINER_TARGET:-${_where}/BIG_UGLY_FROGMINER}"
+    fi
+  fi
+
+  if [[ "${_nvidia_arch}" = "aarch64" ]]; then
+    msg2 "Disabling lib32 on AArch64."
+    _lib32="false"
+    echo "_lib32='false'" >> "${_FROGMINER_TARGET:-${_where}/BIG_UGLY_FROGMINER}"
   fi
 
   _set_driver_version
@@ -1245,10 +1309,10 @@ _nv_srcprep() {
   # remove previous build dir
   [[ -d "${_pkg}" ]] && rm -rf "${_pkg}"
 
-  # Remove ALL stale NVIDIA-Linux-x86_64-* directories that don't match the current version.
+  # Remove stale NVIDIA source directories for the target architecture.
   local _stale_dir
   shopt -s nullglob
-  for _stale_dir in "${srcdir}"/NVIDIA-Linux-x86_64-*; do
+  for _stale_dir in "${srcdir}"/NVIDIA-Linux-"${_nvidia_arch}"-*; do
     [[ -d "${_stale_dir}" ]] || continue
     [[ "${_stale_dir}" == "${srcdir}/${_pkg}" ]] && continue
     msg2 "Removing stale NVIDIA source directory: ${_stale_dir##*/}"
@@ -1544,7 +1608,7 @@ _exit_cleanup() {
   fi
 
   # Remove stale extracted source dirs so a version switch never picks up old trees.
-  [[ -d "${srcdir:-.}" ]] && find "${srcdir:-.}" -maxdepth 1 -type d -name 'NVIDIA-Linux-x86_64-*' -exec rm -rf {} + 2>/dev/null
+  [[ -d "${srcdir:-.}" ]] && find "${srcdir:-.}" -maxdepth 1 -type d -name "NVIDIA-Linux-${_nvidia_arch}-*" -exec rm -rf {} + 2>/dev/null
 
   # move packages to versioned dir
   if [[ "${_local_package_storing:-}" = "true" ]]; then

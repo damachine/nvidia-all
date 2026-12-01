@@ -77,6 +77,12 @@ _rpm_relocate_elfs() {
 
 _rpm_build_metadata() {
   local _rpmver="${_pkgrel}:${pkgver}"
+  local _gtk_depends="gtk3"
+  if [[ "${2:-3}" = "2" ]]; then
+    _gtk_depends="libgtk-x11-2.0.so.0()(64bit)"
+  elif [[ "${_NV_PKG_TARGET:-}" = "suse" ]]; then
+    _gtk_depends="libgtk-3.so.0()(64bit)"
+  fi
 
   # Driver utilities
   _NV_META[nvidia-utils-tkg_depends_rpm]="libglvnd >= 1.3, mesa-libGL, vulkan-loader"
@@ -118,13 +124,13 @@ _rpm_build_metadata() {
   _NV_META[lib32-opencl-nvidia-tkg_depends_rpm]="zlib(x86-32)"
   _NV_META[lib32-opencl-nvidia-tkg_provides_rpm]="lib32-opencl-nvidia = ${pkgver}"
   _NV_META[lib32-opencl-nvidia-tkg_conflicts_rpm]="lib32-opencl-nvidia"
-  _NV_META[nvidia-settings-tkg_depends_rpm]="nvidia-utils-tkg >= ${_rpmver}, gtk3, jansson, libX11, libXext, libXxf86vm, cairo, gdk-pixbuf2, glib2, pango, libwayland-client.so.0()(64bit), libXNVCtrl.so.0()(64bit)"
+  _NV_META[nvidia-settings-tkg_depends_rpm]="nvidia-utils-tkg >= ${_rpmver}, ${_gtk_depends}, jansson, libX11, libXext, libXxf86vm, cairo, gdk-pixbuf2, glib2, pango, libwayland-client.so.0()(64bit), libXNVCtrl.so.0()(64bit)"
   _NV_META[nvidia-settings-tkg_suggests_rpm]="libXv, libvdpau"
   _NV_META[nvidia-settings-tkg_provides_rpm]="nvidia-settings = ${pkgver}"
   _NV_META[nvidia-settings-tkg_conflicts_rpm]="nvidia-settings"
 
   # GSP firmware
-  if (( ${pkgver%%.*} >= 465 )); then
+  if [[ "${1:-false}" = "true" ]]; then
     _NV_META[nvidia-utils-tkg_provides_rpm]+=", firmware-nvidia-gsp = ${pkgver}"
     _NV_META[nvidia-utils-tkg_conflicts_rpm]+=", firmware-nvidia-gsp"
   fi
@@ -141,7 +147,7 @@ _rpm_build_metadata() {
     _NV_META[lib32-nvidia-utils-tkg_depends_rpm]="nvidia-utils-tkg = ${_rpmver}, libc.so.6, libGLX.so.0, libOpenGL.so.0"
     _NV_META[opencl-nvidia-tkg_depends_rpm]="libz.so.1()(64bit), libOpenCL.so.1()(64bit)"
     _NV_META[lib32-opencl-nvidia-tkg_depends_rpm]="libz.so.1"
-    _NV_META[nvidia-settings-tkg_depends_rpm]="nvidia-utils-tkg >= ${_rpmver}, libgtk-3.so.0()(64bit), libjansson.so.4()(64bit), libX11.so.6()(64bit), libXext.so.6()(64bit), libXxf86vm.so.1()(64bit), libcairo.so.2()(64bit), libgdk_pixbuf-2.0.so.0()(64bit), libglib-2.0.so.0()(64bit), libpango-1.0.so.0()(64bit), libwayland-client.so.0()(64bit), libXNVCtrl.so.0()(64bit)"
+    _NV_META[nvidia-settings-tkg_depends_rpm]="nvidia-utils-tkg >= ${_rpmver}, ${_gtk_depends}, libjansson.so.4()(64bit), libX11.so.6()(64bit), libXext.so.6()(64bit), libXxf86vm.so.1()(64bit), libcairo.so.2()(64bit), libgdk_pixbuf-2.0.so.0()(64bit), libglib-2.0.so.0()(64bit), libpango-1.0.so.0()(64bit), libwayland-client.so.0()(64bit), libXNVCtrl.so.0()(64bit)"
   fi
 }
 
@@ -159,9 +165,14 @@ _rpm_spec_field() {
   done
 }
 
+_rpm_package_filename() {
+  printf '%s-%s-%s.%s.rpm\n' "$1" "${pkgver}" "${_pkgrel}" "${_nvidia_arch:-x86_64}"
+}
+
 _rpm_builder() {
   local _pkgname="$1" _stagedir="$2" _outdir="$3"
   local _tmpl_pkgname="${_pkgname}"
+  local _rpm_file="$(_rpm_package_filename "${_pkgname}")"
   local _dracutopts="rd.driver.blacklist=nouveau,nova_core,nova_drm modprobe.blacklist=nouveau,nova_core,nova_drm"
   mkdir -p "${_where}/logs"
   if (( ${pkgver%%.*} >= 470 && ${pkgver%%.*} < 580 )); then
@@ -217,9 +228,9 @@ _rpm_builder() {
 
   {
     echo "[PACKAGING] rpmbuild: ${_pkgname} ${pkgver}"
-    rpmbuild -bb \
+    rpmbuild -bb --target "${_nvidia_arch:-x86_64}" \
       --define "_rpmdir ${_outdir}" \
-      --define "_build_name_fmt ${_pkgname}-${pkgver}-${_pkgrel}.x86_64.rpm" \
+      --define "_build_name_fmt ${_rpm_file}" \
       --define "debug_package %{nil}" \
       --define "__os_install_post %{nil}" \
       --define "_build_id_links none" \
@@ -229,7 +240,7 @@ _rpm_builder() {
     error "Packaging failed for ${_pkgname}. See ${_where}/logs/prepare.log.txt"
     return 1
   }
-  msg2 "Built: ${_outdir}/${_pkgname}-${pkgver}-${_pkgrel}.x86_64.rpm"
+  msg2 "Built: ${_outdir}/${_rpm_file}"
 }
 
 _rpm_install_packages() {

@@ -6,12 +6,15 @@ _deb_install_prerequisites() {
 
 _deb_install_dependencies() {
   local -a _kernels=("$@")
+  local -a _multilib=()
 
-  # Enable i386 multiarch for lib32 packages
-  if ! dpkg --print-foreign-architectures | grep -q i386; then
-    msg2 "Enabling i386 multiarch support..."
-    sudo dpkg --add-architecture i386
-    sudo DEBIAN_FRONTEND=noninteractive apt-get update -q
+  if [[ "${_lib32:-false}" = "true" ]]; then
+    _multilib+=(gcc-multilib)
+    if ! dpkg --print-foreign-architectures | grep -qx i386; then
+      msg2 "Enabling i386 multiarch support..."
+      sudo dpkg --add-architecture i386
+      sudo DEBIAN_FRONTEND=noninteractive apt-get update -q
+    fi
   fi
 
   local _kver
@@ -19,7 +22,8 @@ _deb_install_dependencies() {
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "linux-headers-${_kver}"
   done
 
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y dkms build-essential gcc-multilib dwarves libarchive-tools patchelf libglvnd-dev libvulkan-dev curl pciutils
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y dkms build-essential dwarves libarchive-tools patchelf libglvnd-dev libvulkan-dev curl pciutils "${_multilib[@]}"
+  _deb_multiarch="$(dpkg-architecture -f -a "${_deb_arch}" -qDEB_HOST_MULTIARCH)"
 }
 
 _deb_install_build_tools() {
@@ -31,23 +35,24 @@ _deb_install_build_tools() {
 
 _deb_relocate_elfs() {
   local _pkgdir="$1"
+  local _libdir="/usr/lib/${_deb_multiarch}"
 
   # 64-bit ELF
   if [[ -d "${_pkgdir}/usr/lib" ]]; then
-    mkdir -p "${_pkgdir}/usr/lib/x86_64-linux-gnu"
+    mkdir -p "${_pkgdir}${_libdir}"
     # Move ELF-containing subdirectories
     local _dir
     for _dir in gbm nvidia vdpau tls; do
-      [[ -d "${_pkgdir}/usr/lib/${_dir}" ]] && mv "${_pkgdir}/usr/lib/${_dir}" "${_pkgdir}/usr/lib/x86_64-linux-gnu/"
+      [[ -d "${_pkgdir}/usr/lib/${_dir}" ]] && mv "${_pkgdir}/usr/lib/${_dir}" "${_pkgdir}${_libdir}/"
     done
     # Move root-level shared libraries (.so / .so.N / .so.N.N.N ...).
     find "${_pkgdir}/usr/lib" -maxdepth 1 \( -name '*.so' -o -name '*.so.*' \) \
-      -exec mv {} "${_pkgdir}/usr/lib/x86_64-linux-gnu/" \;
+      -exec mv {} "${_pkgdir}${_libdir}/" \;
   fi
 
   local _xorg_conf="${_pkgdir}/usr/share/X11/xorg.conf.d/10-nvidia-drm-outputclass.conf"
   if [[ -f "${_xorg_conf}" ]]; then
-    sed -i 's|ModulePath "/usr/lib/nvidia/xorg"|ModulePath "/usr/lib/x86_64-linux-gnu/nvidia/xorg"|' "${_xorg_conf}"
+    sed -i "s|/usr/lib/nvidia/xorg|${_libdir}/nvidia/xorg|" "${_xorg_conf}"
   fi
 
   # 32-bit ELF
@@ -60,7 +65,12 @@ _deb_relocate_elfs() {
 
 _deb_build_metadata() {
   local _debver="${pkgver}-${_pkgrel}"
+  local _has_gsp_firmware="${1:-false}"
+  local _gtk_depends="libgtk-3-0 | libgtk-3-0t64"
   local _installed_pkgs
+  if [[ "${2:-3}" = "2" ]]; then
+    _gtk_depends="libgtk2.0-0 | libgtk2.0-0t64"
+  fi
 
   # Driver utilities
   _NV_META[nvidia-utils-tkg_depends_deb]="libc6, libglvnd0, libgl1-mesa-glx | libgl1, libvulkan1, libx11-6, libxext6, libwayland-client0"
@@ -105,14 +115,14 @@ _deb_build_metadata() {
   _NV_META[lib32-opencl-nvidia-tkg_depends_deb]="zlib1g:i386, gcc-multilib, opencl-nvidia-tkg (= ${_debver})"
   _NV_META[lib32-opencl-nvidia-tkg_provides_deb]="lib32-opencl-nvidia (= ${pkgver}), lib32-opencl-driver, lib32-opencl-icd"
   _NV_META[lib32-opencl-nvidia-tkg_conflicts_deb]="lib32-opencl-nvidia"
-  _NV_META[nvidia-settings-tkg_depends_deb]="nvidia-utils-tkg (>= ${_debver}), libc6, libcairo2, libgdk-pixbuf-2.0-0, libglib2.0-0 | libglib2.0-0t64, libgtk-3-0 | libgtk-3-0t64, libjansson4, libpango-1.0-0, libpangocairo-1.0-0, libwayland-client0, libx11-6, libxext6, libxxf86vm1, libxnvctrl0"
+  _NV_META[nvidia-settings-tkg_depends_deb]="nvidia-utils-tkg (>= ${_debver}), libc6, libcairo2, libgdk-pixbuf-2.0-0, libglib2.0-0 | libglib2.0-0t64, ${_gtk_depends}, libjansson4, libpango-1.0-0, libpangocairo-1.0-0, libwayland-client0, libx11-6, libxext6, libxxf86vm1, libxnvctrl0"
   _NV_META[nvidia-settings-tkg_recommends_deb]="libxv1 | libxv1t64, libvdpau1 | libvdpau1t64"
   _NV_META[nvidia-settings-tkg_provides_deb]="nvidia-settings (= ${pkgver})"
   _NV_META[nvidia-settings-tkg_conflicts_deb]="nvidia-settings"
   _NV_META[nvidia-settings-tkg_replaces_deb]="nvidia-settings"
 
   # GSP firmware
-  if (( ${pkgver%%.*} >= 465 )); then
+  if [[ "${_has_gsp_firmware}" = "true" ]]; then
     _NV_META[nvidia-utils-tkg_provides_deb]+=", firmware-nvidia-gsp (= ${pkgver}), firmware-nvidia-gsp-${pkgver}"
     _NV_META[nvidia-utils-tkg_conflicts_deb]+=", firmware-nvidia-gsp, firmware-nvidia-gsp-${pkgver}"
     _NV_META[nvidia-utils-tkg_replaces_deb]+=", firmware-nvidia-gsp, firmware-nvidia-gsp-${pkgver}"
@@ -139,11 +149,13 @@ _deb_build_metadata() {
       'libnvidia-compute-[0-9]*:opencl-nvidia-tkg'
       'nvidia-utils-[0-9]*:nvidia-utils-tkg'
       'nvidia-kernel-common-[0-9]*:nvidia-utils-tkg'
-      'nvidia-firmware-[0-9]*:nvidia-utils-tkg'
       'libnvidia-extra-[0-9]*:nvidia-utils-tkg'
       'libnvidia-gl-[0-9]*:nvidia-utils-tkg'
       'xserver-xorg-video-nvidia-[0-9]*:nvidia-utils-tkg'
     )
+    if [[ "${_has_gsp_firmware}" = "true" ]]; then
+      _cr_map+=('nvidia-firmware-[0-9]*:nvidia-utils-tkg')
+    fi
 
     for _entry in "${_cr_map[@]}"; do
       _installed_pkgs="$(_deb_installed_pkg_csv "${_entry%%:*}")"
@@ -218,9 +230,14 @@ _deb_postrm() {
   chmod 755 "${_debdir}/DEBIAN/postrm"
 }
 
+_deb_package_filename() {
+  printf '%s_%s-%s_%s.deb\n' "$1" "${pkgver}" "${_pkgrel}" "${_deb_arch}"
+}
+
 _deb_builder() {
   local _pkgname="$1" _stagedir="$2" _outdir="$3"
   local _debver="${pkgver}-${_pkgrel}"
+  local _deb_file="$(_deb_package_filename "${_pkgname}")"
   local _debdir
   _debdir="$(mktemp -d "${srcdir}/deb-${_pkgname}.XXXXXXXX")"
 
@@ -262,13 +279,13 @@ _deb_builder() {
 
   {
     echo "[PACKAGING] dpkg-deb: ${_pkgname} ${_debver}"
-    fakeroot dpkg-deb --build "${_debdir}" "${_outdir}/${_pkgname}_${_debver}_amd64.deb"
+    fakeroot dpkg-deb --build "${_debdir}" "${_outdir}/${_deb_file}"
   } >> "${_where}/logs/prepare.log.txt" 2>&1 || {
     error "Packaging failed for ${_pkgname}. See ${_where}/logs/prepare.log.txt"
     return 1
   }
   rm -rf "${_debdir}"
-  msg2 "Built: ${_outdir}/${_pkgname}_${_debver}_amd64.deb"
+  msg2 "Built: ${_outdir}/${_deb_file}"
 }
 
 _deb_install_packages() {
