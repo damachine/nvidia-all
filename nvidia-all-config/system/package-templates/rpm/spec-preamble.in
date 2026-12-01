@@ -6,4 +6,3 @@ Summary: @DESCRIPTION@
 License: custom:NVIDIA
 URL: https://github.com/Frogging-Family/nvidia-all
 AutoReqProv: no
-BuildArch: x86_64
