@@ -124,7 +124,7 @@ _rpm_build_metadata() {
   _NV_META[nvidia-settings-tkg_conflicts_rpm]="nvidia-settings"
 
   # GSP firmware
-  if (( ${pkgver%%.*} >= 465 )); then
+  if [[ "${1:-false}" = "true" ]]; then
     _NV_META[nvidia-utils-tkg_provides_rpm]+=", firmware-nvidia-gsp = ${pkgver}"
     _NV_META[nvidia-utils-tkg_conflicts_rpm]+=", firmware-nvidia-gsp"
   fi
@@ -159,9 +159,14 @@ _rpm_spec_field() {
   done
 }
 
+_rpm_package_filename() {
+  printf '%s-%s-%s.%s.rpm\n' "$1" "${pkgver}" "${_pkgrel}" "${_nvidia_arch}"
+}
+
 _rpm_builder() {
   local _pkgname="$1" _stagedir="$2" _outdir="$3"
   local _tmpl_pkgname="${_pkgname}"
+  local _rpm_file="$(_rpm_package_filename "${_pkgname}")"
   local _dracutopts="rd.driver.blacklist=nouveau,nova_core,nova_drm modprobe.blacklist=nouveau,nova_core,nova_drm"
   mkdir -p "${_where}/logs"
   if (( ${pkgver%%.*} >= 470 && ${pkgver%%.*} < 580 )); then
@@ -217,9 +222,9 @@ _rpm_builder() {
 
   {
     echo "[PACKAGING] rpmbuild: ${_pkgname} ${pkgver}"
-    rpmbuild -bb \
+    rpmbuild -bb --target "${_nvidia_arch}" \
       --define "_rpmdir ${_outdir}" \
-      --define "_build_name_fmt ${_pkgname}-${pkgver}-${_pkgrel}.x86_64.rpm" \
+      --define "_build_name_fmt ${_rpm_file}" \
       --define "debug_package %{nil}" \
       --define "__os_install_post %{nil}" \
       --define "_build_id_links none" \
@@ -229,7 +234,7 @@ _rpm_builder() {
     error "Packaging failed for ${_pkgname}. See ${_where}/logs/prepare.log.txt"
     return 1
   }
-  msg2 "Built: ${_outdir}/${_pkgname}-${pkgver}-${_pkgrel}.x86_64.rpm"
+  msg2 "Built: ${_outdir}/${_rpm_file}"
 }
 
 _rpm_install_packages() {

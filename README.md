@@ -49,21 +49,21 @@ and other customization features.
 - Offers DKMS and regular package variants.
 - Supports optional split packages.
 - Exposes many build/runtime toggles through [customization.cfg](customization.cfg).
-- Legacy selection path includes additional older series down to 396.
-- Custom version input is supported for 396 and newer.
+- Offers legacy and custom versions from NVIDIA's archives for the target architecture.
 
 ## Notes
 
 - As of 590, NVIDIA no longer develops proprietary (closed-source) kernel modules. https://archlinux.org/news/nvidia-590-driver-drops-pascal-support-main-packages-switch-to-open-kernel-modules/
 - For older GPUs (pre-Turing), proprietary kernel modules remain available via driver 580 and below.
-- For 470 users (Kepler legacy context) 470 is treated as a legacy branch and may require extra caution on newer kernels. NVIDIA ended Kepler support updates in September 2024, so an LTS kernel is generally recommended.
+- On x86_64, 470 is a legacy branch for Kepler GPUs and may require extra caution on newer kernels. NVIDIA ended Kepler support updates in September 2024, so an LTS kernel is generally recommended.
 - 390 and older series are not supported.
 
 ---
 
 ## Install
 
-Supported: Arch, Debian/Ubuntu, Fedora/SUSE.
+- **x86_64** supports Arch, Debian/Ubuntu, Fedora and SUSE.
+- **AArch64** package builds target Arch Linux ARM, Debian/Ubuntu (`arm64` packages) and Fedora (`aarch64` RPMs). Experimental support starts with NVIDIA driver series 580. Builds omit 32-bit packages.
 
 ```bash
 git clone https://github.com/Frogging-Family/nvidia-all.git
@@ -191,6 +191,9 @@ DKMS package names do not include a kernel prefix, for example `nvidia-dkms-tkg`
 The main user-facing configuration lives in [customization.cfg](https://github.com/Frogging-Family/nvidia-all/blob/master/customization.cfg).
 External options can be placed at `~/.config/frogminer/nvidia-all.cfg` to automatically apply them.
 
+Set `_nvsettings="false"` to skip `nvidia-settings`. On Arch, set
+`_libxnvctrl="false"` as well if you enabled its separate build.
+
 Custom patches are documented under `#### USER PATCHES ####` in [customization.cfg](customization.cfg).
 
 Prebuilted distro packages are written to `nvidia-all/dist/` and can be installed from there.
@@ -200,7 +203,7 @@ Build logs and environment snapshots are written under `nvidia-all/logs/`.
 ### Flatpak driver extensions
 
 Set `_flatpak="true"` in your configuration and install with `./install.sh` (or `makepkg -si` on Arch).
-This adds `flatpak-nvidia-tkg` and, when `_lib32="true"`, `lib32-flatpak-nvidia-tkg`.
+This adds `flatpak-nvidia-tkg`. On x86_64, `_lib32="true"` also adds `lib32-flatpak-nvidia-tkg`.
 
 To remove Flatpak support, remove the installed Flatpak driver packages with `pacman -R`, `apt remove`, `dnf remove` or `zypper remove`
 (remove the 32-bit package first if installed), then set `_flatpak="false"` and rebuild.
@@ -211,15 +214,16 @@ To remove Flatpak support, remove the installed Flatpak driver packages with `pa
 
 When prompted for driver version:
 
-1. Select custom version entry(6).
+1. Select **Custom driver version**.
 2. Select branch group (stable/regular beta or Vulkan dev).
 3. Enter desired version number.
 4. Select DKMS or regular modules.
 
-Version format examples:
-
-- Vulkan dev style: 415.22.01
-- Regular style: 415.25
+Choose a release that NVIDIA provides for your architecture. nvidia-all supports
+regular drivers from the 396 series on [x86_64](https://download.nvidia.com/XFree86/Linux-x86_64/)
+and the 580 series on [AArch64](https://download.nvidia.com/XFree86/Linux-aarch64/).
+For Vulkan dev, use a release listed for your architecture on
+[NVIDIA's Vulkan driver page](https://developer.nvidia.com/vulkan-driver).
 
 ---
 

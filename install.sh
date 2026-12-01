@@ -69,20 +69,11 @@ _frogminer_bootstrap "${_where}/BIG_UGLY_FROGMINER" "${_where}/BIG_UGLY_FROGMINE
 
 # Set driver version and source directory
 pkgver="${_driver_version}"
-_pkg="NVIDIA-Linux-x86_64-${pkgver}"
+_pkg="NVIDIA-Linux-${_nvidia_arch}-${pkgver}"
 srcdir="/tmp/nvidia-install-$$"
 pkgdir=""   # empty because we don't use makepkg, but some prepare functions expect it to exist
 
 msg2 "Detected distro: ${_NV_DISTRO_ID} (${_NV_DISTRO_FAMILY})"
-
-_NV_PKG_TARGET="${_NV_DISTRO_FAMILY}"
-if [[ "${_distro:-}" =~ ^(Debian|Ubuntu)$ ]]; then
-  _NV_PKG_TARGET="debian"
-elif [[ "${_distro:-}" =~ ^(Fedora|Suse)$ ]]; then
-  _NV_PKG_TARGET="${_distro,,}"
-elif [[ -n "${_distro:-}" ]]; then
-  warning "_distro='${_distro}' is invalid. Using ${_NV_PKG_TARGET}."
-fi
 
 # Install build dependencies
 _install_dependencies() {
@@ -99,14 +90,6 @@ _install_dependencies() {
 _install_dependencies
 
 _install_mode() {
-  # Build a native distro package
-  if [[ -z "${PKG_FORMAT:-}" ]]; then
-    if [[ "${_NV_PKG_TARGET}" = "debian" ]]; then
-      PKG_FORMAT="deb"
-    else
-      PKG_FORMAT="rpm"
-    fi
-  fi
   msg2 "Package format: ${PKG_FORMAT}"
 
   # _build_utils_package_only is an Arch/PKGBUILD-only
@@ -259,8 +242,6 @@ _stage_package() {
   pkgname="$1"
 
   source "${_where}/BIG_UGLY_FROGMINER"
-  source "${_where}/nvidia-all-config/prepare"
-  source "${_where}/nvidia-all-config/install-common"
 
   if [[ "${pkgname}" = "nvidia-dkms-tkg" || "${pkgname}" = "nvidia-open-dkms-tkg" ]]; then
     _stage_dkms
@@ -304,6 +285,12 @@ _staged_dkms_name() {
 declare -A _NV_META
 
 _build_metadata() {
+  local _driver_dir="${1:-.}" _firmware _has_gsp_firmware="false"
+  for _firmware in "${_driver_dir}"/firmware/gsp*.bin; do
+    [[ -f "${_firmware}" ]] || continue
+    _has_gsp_firmware="true"
+    break
+  done
   _NV_META[nvidia-utils-tkg_desc]="NVIDIA driver utilities and libraries"
   _NV_META[lib32-nvidia-utils-tkg_desc]="NVIDIA driver utilities and libraries (32-bit)"
   _NV_META[flatpak-nvidia-tkg_desc]="NVIDIA driver extension for Flatpak, matching the host driver"
@@ -317,9 +304,9 @@ _build_metadata() {
   _NV_META[nvidia-settings-tkg_desc]="NVIDIA GPU configuration tool"
 
   if [[ "$PKG_FORMAT" == "deb" ]]; then
-    _deb_build_metadata
+    _deb_build_metadata "${_has_gsp_firmware}"
   else
-    _rpm_build_metadata
+    _rpm_build_metadata "${_has_gsp_firmware}"
   fi
 }
 
@@ -382,6 +369,7 @@ _render_pkg_template() {
   _content="${_content//@PKGNAME@/${_tmpl_pkgname:-}}"
   _content="${_content//@PKGVER@/${pkgver}}"
   _content="${_content//@PKGREL@/${_pkgrel}}"
+  _content="${_content//@DEB_ARCH@/${_deb_arch:-}}"
   _content="${_content//@DESCRIPTION@/${_tmpl_description:-NVIDIA driver package}}"
   _content="${_content//@INSTALLED_SIZE@/${_tmpl_installed_size:-}}"
   _content="${_content//@DKMS_NAME@/${_tmpl_dkms_name:-}}"
@@ -427,7 +415,7 @@ if [[ "${_dkms:-false}" != "true" ]]; then
 fi
 
 _package_kernels="$(_detect_kernels)"
-_build_metadata
+_build_metadata "${srcdir}/${_pkg}"
 IFS=' ' read -ra _packages <<< "$(_build_pkg_list)"
 msg2 "Packages to build: ${_packages[*]}"
 declare -a _built_pkg_files=()
@@ -444,10 +432,10 @@ for _pkgname in "${_packages[@]}"; do
   msg2 "Packaging ${_pkgname}"
   if [[ "$PKG_FORMAT" == "deb" ]]; then
     _deb_builder "${_pkgname}" "${_pkgstage}" "${_distdir}"
-    _built_pkg_files+=("${_distdir}/${_pkgname}_${pkgver}-${_pkgrel}_amd64.deb")
+    _built_pkg_files+=("${_distdir}/$(_deb_package_filename "${_pkgname}")")
   else
     _rpm_builder "${_pkgname}" "${_pkgstage}" "${_distdir}"
-    _built_pkg_files+=("${_distdir}/${_pkgname}-${pkgver}-${_pkgrel}.x86_64.rpm")
+    _built_pkg_files+=("${_distdir}/$(_rpm_package_filename "${_pkgname}")")
   fi
 
   rm -rf "${_pkgstage}"

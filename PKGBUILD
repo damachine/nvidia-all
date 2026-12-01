@@ -79,8 +79,10 @@ fi
 
 if [[ "${_libxnvctrl}" = "true" ]]; then
   if [[ "${_driver_branch}" = "vulkandev" ]]; then
-    warning "libxnvctrl-tkg: vulkandev tag unavailable."
-    warning "Falling back to external 'libxnvctrl'; replacing an installed TKG provider may require manual 'pacman -S libxnvctrl'."
+    warning "libxnvctrl-tkg: Vulkan dev tag unavailable, using _libxnvctrl=external."
+    if [[ "${_nvidia_arch}" = "x86_64" ]]; then
+      warning "Replacing an installed TKG provider may require running 'pacman -S libxnvctrl'."
+    fi
     _libxnvctrl="external"
     echo "_libxnvctrl='external'" >> "${_where}/BIG_UGLY_FROGMINER"
   else
@@ -104,7 +106,7 @@ fi
 pkgname=("${_pkgname_array[@]}")
 pkgver="${_driver_version}"
 pkgrel="${_pkgrel}"
-arch=('x86_64')
+arch=('aarch64' 'x86_64')
 url="http://www.nvidia.com/"
 license=('custom:NVIDIA')
 makedepends=('patchelf' 'pciutils')
@@ -117,7 +119,7 @@ optdepends=('clang: Required when kernel was built with Clang'
 options=('!strip' '!debug')
 
 # Installer name
-_pkg="NVIDIA-Linux-x86_64-${pkgver}"
+_pkg="NVIDIA-Linux-${_nvidia_arch}-${pkgver}"
 
 source=("${_source_name}")
 md5sums=('SKIP')
@@ -243,7 +245,6 @@ nvidia-utils-tkg() {
     depends+=("${_branchname}-egl-x11-tkg")
   fi
   optdepends=('nvidia-settings: configuration tool'
-              'gtk2: nvidia-settings (GTK+ v2)'
               'gtk3: nvidia-settings (GTK+ v3)'
               'opencl-nvidia-tkg: OpenCL support'
               'xorg-server' 'xorg-server-devel: nvidia-xconfig'
@@ -326,7 +327,7 @@ nvidia-settings-tkg() {
   depends=('nvidia-utils-tkg' 'jansson' 'gtk3' 'libxv' 'libvdpau')
   if [[ "${_libxnvctrl:-external}" = "true" ]]; then
     depends+=("${_branchname}-libxnvctrl-tkg")
-  elif [[ "${_libxnvctrl:-external}" = "external" ]]; then
+  elif [[ "${_libxnvctrl:-external}" = "external" && "${_nvidia_arch}" = "x86_64" ]]; then
     depends+=('libxnvctrl')
   fi
   provides=("nvidia-settings=${pkgver}" "nvidia-settings-tkg=${pkgver}")
@@ -334,7 +335,6 @@ nvidia-settings-tkg() {
   options=('staticlibs')
 
   cd "${_pkg}"
-
   _install_settings
 }
 source /dev/stdin <<EOF
